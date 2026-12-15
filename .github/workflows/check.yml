@@ -1,0 +1,13 @@
+name: 接続チェック
+on: workflow_dispatch
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Instagramトークンとアカウントの確認（投稿はしない）
+        env:
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          IG_TOKEN: ${{ secrets.IG_TOKEN }}
+        run: |
+          R=$(curl -s "https://graph.facebook.com/v23.0/${IG_USER_ID}?fields=username,media_count&access_token=${IG_TOKEN}")
+          echo "$R" | python3 -c "import sys,json;d=json.load(sys.stdin);print('OK username=',d['username'],'media=',d.get('media_count')) if 'username' in d else (print('NG',d.get('error',{}).get('message')),sys.exit(1))"
