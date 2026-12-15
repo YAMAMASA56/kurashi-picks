@@ -1,0 +1,56 @@
+name: Instagram自動投稿
+on:
+  schedule:
+    - cron: "7 22 * * *"   # 7:07 JST
+    - cron: "4 3 * * *"    # 12:04 JST
+    - cron: "6 11 * * *"   # 20:06 JST
+  workflow_dispatch:
+    inputs:
+      slot:
+        description: "morning / noon / night"
+        default: "noon"
+      dry_run:
+        description: "true なら投稿しない"
+        default: "false"
+permissions:
+  contents: write
+  issues: write
+concurrency: ig-post
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: sudo apt-get update -q && sudo apt-get install -y -q fonts-noto-cjk fonts-noto-cjk-extra && pip install -q pillow
+      - name: 時間帯を決める
+        id: slot
+        run: |
+          if [ -n "${{ github.event.inputs.slot }}" ]; then echo "slot=${{ github.event.inputs.slot }}" >> $GITHUB_OUTPUT; exit 0; fi
+          H=$(TZ=Asia/Tokyo date +%H)
+          if [ $H -lt 10 ]; then S=morning; elif [ $H -lt 16 ]; then S=noon; else S=night; fi
+          echo "slot=$S" >> $GITHUB_OUTPUT
+      - name: 投稿
+        env:
+          RAKUTEN_APP_ID: ${{ secrets.RAKUTEN_APP_ID }}
+          RAKUTEN_ACCESS_KEY: ${{ secrets.RAKUTEN_ACCESS_KEY }}
+          RAKUTEN_AFFILIATE_ID: ${{ secrets.RAKUTEN_AFFILIATE_ID }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          IG_TOKEN: ${{ secrets.IG_TOKEN }}
+        run: |
+          git config user.name "kurashi-bot"
+          git config user.email "kurashi-bot@users.noreply.github.com"
+          ARGS="--slot ${{ steps.slot.outputs.slot }}"
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then ARGS="$ARGS --dry-run"; fi
+          python scripts/main.py $ARGS
+      - name: トークン期限チェック（残り7日以下でIssueを作ってメール通知）
+        if: always() && github.event_name == 'schedule' && github.event.schedule == '7 22 * * *'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          LEFT=$(python -c "import json,datetime as d;c=json.load(open('config.json'));e=d.date.fromisoformat(c['token_created'])+d.timedelta(days=c['token_days']);print((e-d.date.today()).days)")
+          echo "token days left: $LEFT"
+          if [ "$LEFT" -le 7 ]; then
+            gh issue list --state open --search "トークン期限" | grep -q . || gh issue create --title "Instagramトークン期限まであと${LEFT}日" --body "Meta Business Suite > Kurashi Picks > システムユーザー > kurashi-bot でトークンを再生成し、Secrets の IG_TOKEN を更新、config.json の token_created を更新してください。"
+          fi
